@@ -1,7 +1,9 @@
-# Automações (E3A motor, E3B editor)
+# Automações (E3A motor, E3B editor, E2B-2b porta do worker)
 
-Motor genérico de fluxos de atendimento automatizado, executado hoje pelo
-simulador, e editor self-service em `/fluxos` (E3B). Vale para qualquer
+Motor genérico de fluxos de atendimento automatizado, executado pelo simulador
+(canal `development`) e, para canais `cloud_api`, pela porta do worker (E2B-2b,
+0016; ainda sem consumidor da fila nem provedor real), e editor self-service em
+`/fluxos` (E3B). Vale para qualquer
 organização com o módulo Automações: um fluxo é dado (JSON versionado), não
 código. Nenhuma regra, id ou texto de cliente está no motor nem no editor.
 
@@ -13,7 +15,9 @@ código. Nenhuma regra, id ou texto de cliente está no motor nem no editor.
 | Motor | `modules/automations/engine.ts` | `startSession(def, entrada, ctx)` e `advance(def, estado, entrada, ctx)` → `{ status, state, outputs, reason }`. Puro e determinístico: sem I/O, relógio ou aleatoriedade |
 | Ações | `modules/automations/actions.ts` | `text`, `image`, `list` — o que enviar, sem saber como; `toMessageRecord` gera o texto do histórico |
 | Cloud API | `modules/messaging/cloud-api.ts` | Corpo de `/messages` para cada ação e leitura de `list_reply`, sem transporte |
-| Executor | `modules/automations/runner.ts` | prepare → motor → commit (uma transação), repetido enquanto houver mensagem pendente; para cada resposta, trava de envio → provedor → resultado |
+| Executor | `modules/automations/executor.ts` | prepare → motor → commit, repetido enquanto houver mensagem pendente; para cada resposta, trava de envio → provedor → resultado. Sem I/O próprio: recebe a porta |
+| Porta do simulador | `modules/automations/runner.ts` | `runDevAutomation`: `dev_automation_*` numa transação do usuário (só `NODE_ENV` development/test) |
+| Porta do worker | `modules/automations/worker-runner.ts` | `runWorkerAutomation`: `worker_automation_*` como `antero_worker`, uma função por chamada, com o evento reivindicado |
 | Configuração | `modules/automations/sql-commands.ts` | `createFlow`, `saveFlowDraft`/`saveFlowDraftById` (revisão esperada), `publishFlow`, `setFlowStatus`, `restoreFlowVersion`, `uploadFlowImage` |
 | Editor (puro) | `modules/automations/editor.ts` | Operações nas etapas e opções, ids estáveis, referências, erros e avisos em português a partir do schema |
 | Prévia (pura) | `modules/automations/preview.ts` | Conversa em memória pelo `startSession`/`advance` |
@@ -36,6 +40,14 @@ A escolha num menu é reconhecida por: seleção da lista (id), número mostrado
 id, título ou palavra-chave da opção — sem acento e sem pontuação. A
 interpretação usa o id, nunca a posição: reordenar opções não muda o destino de
 uma seleção.
+
+Entradas do motor (`EngineInput`): `text`, `selection` (o id da linha
+escolhida numa lista ou botão: na Cloud API vem de `interaction_reply_id`; o
+título exibido não decide) e `unsupported` (mídia, localização, formato não
+suportado; o marcador e a legenda gravados na Inbox nunca são lidos como
+resposta). `unsupported` com atendimento humano encaminha (`unsupported_content`);
+sem ele, ao começar apresenta a etapa inicial e, no meio, conta como resposta
+inválida. Uma seleção numa pergunta também é inválida.
 
 Comandos globais (`settings`): pedido de atendente (`humanKeywords`; em menu,
 contido na frase; em pergunta, só a resposta inteira, para não sequestrar texto
@@ -282,10 +294,13 @@ Um fluxo de FAQ que termina em `end` não depende de humano.
   `has_module(org, 'automacoes')`, organização ativa. As Server Actions do editor
   tiram usuário e organização só do DAL; do formulário vêm o fluxo, a revisão e
   o conteúdo. Fluxo de outra organização: "não encontrada" (RLS + filtro).
-- Executar: funções `*_internal` **sem EXECUTE** para nenhum papel. A única porta
-  hoje é `dev_automation_*`: usuário autenticado, owner/admin ativo da
-  organização da mensagem (organização ativa) e canal `development` (`AU009`
-  para `cloud_api`). Não alcança cliente real em produção.
+- Executar: funções `*_internal` **sem EXECUTE** para nenhum papel. Duas portas:
+  - `dev_automation_*`: usuário autenticado, owner/admin ativo da organização da
+    mensagem (organização ativa) e canal `development` (`AU009` para
+    `cloud_api`). Não alcança cliente real em produção;
+  - `worker_automation_*` (0016): só `antero_worker`, só canal `cloud_api`
+    (`AU014` para `development`), com o evento reivindicado; organização, canal e
+    conversa saem do banco. Ver "Porta do worker".
 - Nada é gravado em nome de quem disparou: mensagens `bot`, eventos sem usuário.
   A sessão de um administrador não é a identidade da automação.
 - Módulos lidos direto de `organization_modules` na execução (não `has_module`,
@@ -295,12 +310,29 @@ Um fluxo de FAQ que termina em `end` não depende de humano.
 - O executor recusa fora de `NODE_ENV` development/test; o simulador e o fluxo
   demonstrativo ficam fora do `next build` e da imagem (`.dockerignore`).
 
-### Limite até a E2B
+### Porta do worker (E2B-2b, 0016)
 
-O worker e o webhook (E2B) terão papel próprio (ex.: `antero_worker`, sem
-BYPASSRLS) e uma porta `worker_automation_*` sobre as mesmas funções internas,
-com a organização derivada do canal `cloud_api`. A porta de desenvolvimento não
-deve ser afrouxada para isso.
+Mesmas funções internas, mesmo motor e mesmo executor do simulador; a porta de
+desenvolvimento não foi afrouxada. Contratos, mensagens atrasadas (N8), provedor
+indisponível (D5) e o que o processador da E2B-2c deve tratar:
+`docs/WHATSAPP.md`, "Automação pelo worker". Em resumo:
+
+- cada chamada é uma função (autocommit do pool do worker): o prepare trava a
+  conversa só durante a chamada, e o commit refaz a decisão inteira com a
+  conversa travada (entrada, sessão, revisão, versão — `AU005`/`AU006` — e o
+  horário da entrada), então um plano desatualizado nunca é gravado;
+- sem provedor `cloud_api` (até a E2C-1), um passo que precisa enviar não é
+  gravado: a mensagem continua pendente, a sessão não avança e nada é dado como
+  enviado. Passos sem envio (atrasada, pausa, módulo desligado, falha do motor)
+  seguem, e o encaminhamento para a equipe é gravado **sem** o aviso ao cliente
+  (não depende do provedor);
+- respostas gravadas que nunca chegaram à trava de envio (queda entre o commit
+  e o envio) voltam no prepare (`pending_replies`) e saem antes de qualquer passo
+  novo;
+- a resposta liberada para o provedor ganha `delivery_attempted_at` e nunca é
+  liberada de novo; se o provedor lança (resultado incerto) ela fica `pending`;
+- novos motivos de fim de sessão: `unsupported_content` (handed_off),
+  `late_message`, `unverified_time`, `out_of_order` (interrupted).
 
 ## Recusas (SQLSTATE)
 
@@ -319,6 +351,8 @@ deve ser afrouxada para isso.
 | `AU011` | imagem vazia ou acima de 5 MB |
 | `AU012` | imagem que não é JPEG/PNG (pela assinatura) |
 | `AU013` | cota de imagens da organização |
+| `AU014` | porta do worker em canal que não é `cloud_api` |
+| `AU015` | `sent` para uma resposta que a porta do worker não liberou |
 
 ## Usar no desenvolvimento
 
@@ -352,15 +386,21 @@ Do editor (E3B):
 
 Do motor (E3A):
 
-- Entrada `selection` (id da lista) já existe no motor; o simulador e a ingestão
-  ainda gravam só texto. A leitura de `list_reply` entra com a E3C.
+- Entrada `selection` (id da lista): usada pela porta do worker
+  (`interaction_reply_id`, E2B-2b); o simulador continua mandando só texto.
 - Ordem entre mensagens que a ingestão grava ao mesmo tempo é a ordem em que
-  ela as serializou. A ordem de envio do cliente (timestamp da Meta) só entra
-  com o webhook real (E2B).
+  ela as serializou. Na Cloud API, uma mensagem enviada antes da última que a
+  sessão já processou (timestamp da Meta) é tratada como fora de ordem (N8) e
+  vai para a equipe; duas mensagens rápidas trocadas pela Meta podem, raramente,
+  encaminhar uma conversa que o robô conseguiria seguir (escolha conservadora).
 - Sem fila: a fila de uma conversa só anda quando chega uma mensagem ou uma
   reentrega dela. Uma mensagem cujo executor caiu antes de processar espera a
-  próxima. O worker (E2B) deve varrer pendências.
-- Resposta `pending` depois de queda entre envio e resultado: como na E2A, é do worker.
+  próxima ou a reentrega (a porta do worker aceita a reentrega `duplicate`). A
+  varredura de pendências é da E2B-2c/2d.
+- Resposta `pending` depois de queda entre a trava de envio e o resultado: no
+  worker, `delivery_attempted_at` separa "nunca saiu" (nulo, pode ser enviada)
+  de "talvez tenha saído" (preenchido, nunca reenviar); a retomada e a
+  conciliação pelos `statuses` da Meta são da E2C-1. No simulador, como na E2A.
 - Sem Atendimento, uma conversa já em `waiting` (por exemplo, encaminhada antes
   de desligarem o módulo) não volta para o robô sozinha.
 - Desligar Automações interrompe a sessão na próxima mensagem, não no ato; o

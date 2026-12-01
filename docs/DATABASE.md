@@ -137,6 +137,13 @@ da Meta, só quando válido) e `interaction_reply_id` (id da lista/botão). As d
 simulador ficam com os quatro nulos. `UNIQUE (organization_id,
 whatsapp_account_id, id)` é o alvo da FK composta das retenções.
 
+`delivery_attempted_at` (0016): instante em que a porta do worker liberou uma
+resposta da automação para o provedor (`worker_automation_begin_delivery`). Só em
+respostas da automação (`automation_execution_id` não nulo, CHECK); nula em tudo
+o que já existia e no canal de desenvolvimento. É a garantia de envio "no máximo
+uma vez": uma resposta liberada nunca é liberada de novo, e `sent` só é aceito
+para uma resposta liberada.
+
 Todas as três tabelas carregam `organization_id` e referenciam sua entidade
 pai por **foreign key composta** — não apenas por RLS. Isso impede
 estruturalmente que uma linha filha combine o `organization_id` de uma
@@ -373,6 +380,7 @@ com o mesmo propósito do lado do webhook real da Meta.
 | `0013_audit_events` | `audit_events` imutável, gatilhos de auditoria em `organizations`/`organization_modules`, `record_audit_event`, `set_organization_status` sem regravar o mesmo status | 0006, 0007, 0012 |
 | `0014_whatsapp_webhook_events` | canal `cloud_api` (Phone Number ID único, WABA, identidade imutável), `webhook_events`, `webhook_record_delivery`/`webhook_claim_events`/`webhook_finish_event` | 0013, papel `antero_worker` |
 | `0015_whatsapp_inbound_ingest` | `ingest_inbound_internal` (corpo da 0005), `webhook_ingest_message`, `webhook_message_content`, `webhook_hold_copy`, `webhook_message_holds`, colunas de origem em `messages`, `contacts.whatsapp_user_id`, janela de 24 h de `cloud_api` pelo horário da Meta | 0014 |
+| `0016_worker_automation` | portas `worker_automation_prepare/commit/begin_delivery/record_delivery` (só `antero_worker`) sobre as internas da 0010; auxiliares `automation_worker_input_internal` e `worker_automation_scope_internal` (sem EXECUTE); `messages.delivery_attempted_at`; política de mensagem atrasada (N8) | 0015 |
 
 O banco é construído integralmente do zero por `pnpm db:test:migrate`.
 
@@ -463,9 +471,10 @@ mensagem recebida (`automation_executions`, `UNIQUE (message_id)`), em ordem de
 vão para `messages` (`sender_type = 'bot'`, `payload`, `automation_execution_id`),
 sem tabela paralela. `antero_app` só lê; a configuração é por
 `save_automation_flow`/`publish_automation_flow`/`set_automation_flow_status`
-(owner/admin + módulo) e a execução por funções `*_internal` sem EXECUTE, hoje
-alcançadas só pela porta de desenvolvimento `dev_automation_*` (canal
-`development`, owner/admin). Gatilho em `conversations` interrompe a sessão ativa
+(owner/admin + módulo) e a execução por funções `*_internal` sem EXECUTE,
+alcançadas por duas portas: a de desenvolvimento `dev_automation_*` (canal
+`development`, owner/admin) e, desde a 0016, a do worker `worker_automation_*`
+(canal `cloud_api`, `antero_worker`, evento reivindicado). Gatilho em `conversations` interrompe a sessão ativa
 quando a conversa sai de `bot` por outro caminho; `automation_begin_delivery_internal`
 barra respostas pendentes se o módulo, a organização, o canal ou um atendente
 mudou. Regras e SQLSTATEs:
@@ -581,8 +590,22 @@ que não podem virar conversa com segurança ficam em `webhook_message_holds`
 até 512 KiB e o do contato até 16 KiB; acima disso, cópia limitada e marcada
 (`*_storage = 'size_limited'`) com tamanho e sha256 do original
 (`webhook_hold_copy`), nunca erro de constraint. Texto acima de 4096 caracteres
-é retido (`content_too_long`), nunca cortado em `messages`. O consumidor da fila e a
-automação pelo worker são a E2B-2b/2c/2d.
+é retido (`content_too_long`), nunca cortado em `messages`.
+
+**E2B-2b (0016), já implementado:** a automação pelo worker. As portas
+`worker_automation_prepare/commit/begin_delivery` exigem o evento reivindicado
+(token e prazo, como a ingestão) e só alcançam mensagens do canal e da
+organização do evento, numa conversa que contém uma mensagem dele (`WH002` para
+qualquer outra referência, inclusive de outra organização); canal `development`
+é recusado (`AU014`). `worker_automation_record_delivery` grava o resultado do
+provedor sem exigir a reivindicação, mas só aceita `sent` para uma resposta
+liberada (`AU015`, para `sent` e `failed`): só `pending` muda, sem regredir um
+resultado final nem trocar o id externo. O prepare devolve as respostas da
+conversa `pending` e nunca liberadas (`pending_replies`) para a recuperação
+depois de uma queda. Nenhum privilégio de tabela novo. Aplicada no dev em
+2026-12-01. Mensagens atrasadas (N8),
+respostas interativas e o contrato com o processador: `docs/WHATSAPP.md`. O
+consumidor da fila é a E2B-2c/2d.
 
 Desenho original (mantido como referência; o papel ficou `antero_worker`):
 
