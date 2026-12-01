@@ -160,6 +160,10 @@ export const automationEndReasonLabel: Record<string, string> = {
   human_takeover: "atendente assumiu",
   module_disabled: "módulo Automações desligado",
   flow_paused: "fluxo pausado",
+  unsupported_content: "cliente enviou mídia ou formato não suportado",
+  late_message: "mensagem chegou com atraso",
+  unverified_time: "horário da mensagem não verificável",
+  out_of_order: "mensagem fora de ordem",
 };
 
 /** Operações da auditoria administrativa (`audit_events.action`). */

@@ -291,3 +291,51 @@ test("registro das mensagens: lista vira texto legível numerado, com o payload 
   assert.match(list.content, /5\. Falar com atendente/);
   assert.equal(list.payload.type, "list");
 });
+
+// ---------------------------------------------------------------------------
+// E2B-2b: entrada que não é resposta (mídia, localização, formato não suportado)
+// ---------------------------------------------------------------------------
+const unsupported: EngineInput = { type: "unsupported" };
+
+test("mídia ao começar: com equipe, encaminha sem passar pelo fluxo; sem equipe, apresenta a etapa inicial", () => {
+  const handed = startSession(demo, unsupported, withHuman);
+  assert.equal(handed.status, "handed_off");
+  assert.equal(handed.reason, "unsupported_content");
+  assert.deepEqual(texts(handed), [DEMO_FLOW_DEFINITION.settings.handoffMessage]);
+
+  const welcomed = startSession(demo, unsupported, withoutHuman);
+  assert.equal(welcomed.status, "active");
+  assert.deepEqual(kinds(welcomed), ["image", "list"]);
+  assert.equal(welcomed.state.stepId, "menu-principal");
+});
+
+test("mídia no meio: com equipe, encaminha; sem equipe, é resposta inválida e não avança", () => {
+  const start = startSession(demo, text("Olá"), withHuman);
+  const handed = advance(demo, start.state, unsupported, withHuman);
+  assert.equal(handed.status, "handed_off");
+  assert.equal(handed.reason, "unsupported_content");
+
+  const alone = startSession(demo, text("Olá"), withoutHuman);
+  const invalid = advance(demo, alone.state, unsupported, withoutHuman);
+  assert.equal(invalid.status, "active");
+  assert.equal(invalid.state.stepId, "menu-principal", "não avança");
+  assert.equal(invalid.state.invalidAttempts, 1);
+});
+
+test("mídia numa pergunta: não é coletada como resposta", () => {
+  const [, , onQuestion] = play(demo, [text("1"), { type: "selection", optionId: "cafe" }], withoutHuman);
+  assert.equal(onQuestion.state.stepId, "cafe-nome");
+  const after = advance(demo, onQuestion.state, unsupported, withoutHuman);
+  assert.equal(after.status, "active");
+  assert.equal(after.state.stepId, "cafe-nome");
+  assert.deepEqual(after.state.answers, []);
+});
+
+test("resposta de lista por id: o título não decide; id desconhecido é inválido", () => {
+  const start = startSession(demo, text("Olá"), withHuman);
+  const byId = advance(demo, start.state, { type: "selection", optionId: "informacoes" }, withHuman);
+  assert.equal(byId.state.stepId, "menu-informacoes");
+  const unknown = advance(demo, start.state, { type: "selection", optionId: "Informações" }, withHuman);
+  assert.equal(unknown.state.stepId, "menu-principal");
+  assert.equal(unknown.state.invalidAttempts, 1);
+});
