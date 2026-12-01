@@ -43,7 +43,11 @@ SELECT set_eq(
     'webhook_record_delivery(jsonb)', 'webhook_claim_events(integer,integer)',
     'webhook_finish_event(bigint,uuid,text,text)',
     'ingest_inbound_internal(uuid,uuid,text,text,text,text,text,timestamp with time zone,timestamp with time zone,text)',
-    'webhook_ingest_message(bigint,uuid,text)'
+    'webhook_ingest_message(bigint,uuid,text)',
+    'worker_automation_prepare(bigint,uuid,uuid)',
+    'worker_automation_commit(bigint,uuid,uuid,uuid,integer,uuid,automation_session_status,text,jsonb,text,jsonb)',
+    'worker_automation_begin_delivery(bigint,uuid,uuid)',
+    'worker_automation_record_delivery(uuid,message_delivery_status,text)'
   ],
   'conjunto exato de funções SECURITY DEFINER'
 );
