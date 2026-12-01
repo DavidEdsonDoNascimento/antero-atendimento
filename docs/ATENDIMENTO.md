@@ -23,6 +23,17 @@ nenhuma foi alterada em relação ao modelo anterior, só passou a existir.
 Assumir uma conversa em `bot` interrompe a automação na hora (gatilho, 0010).
 Regras do motor, ciclo e encaminhamento: `docs/AUTOMACOES.md`.
 
+Canal `cloud_api` (pela porta do worker, 0016): mídia ou formato não suportado
+encaminha para a equipe (sessão `handed_off`, motivo `unsupported_content`);
+mensagem atrasada mais de 15 minutos pela Meta, sem horário verificável ou fora
+de ordem não começa nem avança a automação — a sessão é interrompida (ou já nasce
+interrompida, se nada tinha começado) com o motivo (`late_message`,
+`unverified_time`, `out_of_order`), visível no resumo da automação, e a conversa
+fica em `waiting` para a equipe. Sem o módulo Atendimento, a conversa é resolvida
+sem resposta e a próxima mensagem do cliente reabre o ciclo. Sem provedor de
+envio, o encaminhamento para a equipe acontece mesmo assim, sem o aviso ao
+cliente. Ver `docs/WHATSAPP.md`.
+
 Recusas, com SQLSTATE próprio (mapeados em `modules/conversations/attendance.ts`):
 
 | SQLSTATE | Motivo |

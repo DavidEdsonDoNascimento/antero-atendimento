@@ -42,8 +42,14 @@ export type SessionState = {
 
 export type CollectedAnswer = { key: string; label: string; value: string };
 
-/** Resposta do cliente. `selection` é a linha escolhida numa lista interativa (id estável). */
-export type EngineInput = { type: "text"; text: string } | { type: "selection"; optionId: string };
+/**
+ * Resposta do cliente. `selection` é a linha escolhida numa lista interativa
+ * (id estável). `unsupported` é algo que não é resposta: mídia, localização,
+ * formato não suportado (o marcador e a legenda gravados na Inbox não são
+ * interpretados). Com atendimento humano, encaminha; sem ele, conta como
+ * resposta inválida (ou, ao começar, apresenta a etapa inicial).
+ */
+export type EngineInput = { type: "text"; text: string } | { type: "selection"; optionId: string } | { type: "unsupported" };
 
 export type EngineContext = {
   /** A organização tem atendimento humano (módulo Atendimento) para receber o encaminhamento. */
@@ -59,6 +65,7 @@ export type EndReason =
   | "invalid_attempts"
   | "turn_limit"
   | "handoff_unavailable"
+  | "unsupported_content"
   | "step_limit"
   | "output_limit"
   | "invalid_state";
@@ -277,6 +284,7 @@ function goMainMenu(turn: Turn, step: MenuStep | QuestionStep): EngineResult {
 function selectedRow(turn: Turn, menu: MenuStep, input: EngineInput): string | undefined {
   const rows = menuRows(turn.definition, menu);
   if (input.type === "selection") return rows.find((row) => row.id === input.optionId)?.id;
+  if (input.type !== "text") return undefined;
   const normalized = normalizeText(input.text);
   if (normalized === "") return undefined;
   if (/^\d+$/.test(normalized)) return rows[Number(normalized) - 1]?.id;
@@ -317,11 +325,13 @@ function asksForHuman(turn: Turn, step: MenuStep | QuestionStep | null, input: E
 
 /**
  * Início de uma sessão, pela primeira mensagem do cliente. Se ela já for um
- * pedido de atendente, encaminha sem passar pelo fluxo; senão apresenta a etapa
- * inicial (o conteúdo da saudação não é interpretado).
+ * pedido de atendente, ou algo que não é texto (mídia) e há equipe, encaminha
+ * sem passar pelo fluxo; senão apresenta a etapa inicial (o conteúdo da
+ * saudação não é interpretado).
  */
 export function startSession(definition: FlowDefinition, input: EngineInput, context: EngineContext): EngineResult {
   const turn = new Turn(definition, context, initialState(definition));
+  if (input.type === "unsupported" && context.humanHandoffAvailable) return handoff(turn, "unsupported_content");
   if (asksForHuman(turn, null, input) && context.humanHandoffAvailable) return handoff(turn, "human_requested");
   return runFrom(turn, definition.entryStepId);
 }
@@ -339,6 +349,9 @@ export function advance(
 
   if (asksForHuman(turn, step, input)) return handoff(turn, "human_requested", undefined, step);
   if (turn.state.turns > definition.settings.maxTurns) return handoff(turn, "turn_limit");
+  if (input.type === "unsupported") {
+    return context.humanHandoffAvailable ? handoff(turn, "unsupported_content", undefined, step) : invalid(turn, step);
+  }
 
   if (input.type === "text") {
     if (matchesExactly(input.text, definition.settings.mainMenuKeywords) && definition.mainMenuStepId) {
