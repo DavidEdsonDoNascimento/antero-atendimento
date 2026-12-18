@@ -47,7 +47,8 @@ SELECT set_eq(
     'worker_automation_prepare(bigint,uuid,uuid)',
     'worker_automation_commit(bigint,uuid,uuid,uuid,integer,uuid,automation_session_status,text,jsonb,text,jsonb)',
     'worker_automation_begin_delivery(bigint,uuid,uuid)',
-    'worker_automation_record_delivery(uuid,message_delivery_status,text)'
+    'worker_automation_record_delivery(uuid,message_delivery_status,text)',
+    'webhook_defer_event(bigint,uuid,text)'
   ],
   'conjunto exato de funções SECURITY DEFINER'
 );
