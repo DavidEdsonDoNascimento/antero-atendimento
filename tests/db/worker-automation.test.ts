@@ -455,8 +455,9 @@ test("P1: queda depois do commit e antes da trava de envio: reprocessar a mensag
   );
   assert.deepEqual((await botReplies(conversationId)).rows.map((reply) => reply.delivery_status), ["pending", "pending"]);
 
-  // Sem provedor, continuam pendentes (nada liberado, nada falso).
-  assert.deepEqual(await runWorkerAutomation(context, messageId), { action: "none", reason: "already_processed" });
+  // Sem provedor, continuam pendentes (nada liberado, nada falso) e quem chama é
+  // avisado de que elas dependem do provedor (E2B-2c: o evento é adiado, não encerrado).
+  assert.deepEqual(await runWorkerAutomation(context, messageId), { action: "none", reason: "already_processed", heldReplies: 2 });
   assert.ok((await botReplies(conversationId)).rows.every((reply) => reply.delivery_attempted_at === null));
 
   const provider = controlledProvider();
