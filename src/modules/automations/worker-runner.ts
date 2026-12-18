@@ -1,6 +1,6 @@
 import "server-only";
 
-import { sqlStateOf, workerQuery } from "@/lib/db";
+import { sqlStateOf, workerQuery, type WorkerQuery } from "@/lib/db";
 import type { WhatsappProvider } from "@/lib/types/database";
 import { providerFor, type MessagingProvider } from "@/modules/messaging/provider";
 
@@ -38,7 +38,8 @@ import {
  *   - provedor que LANÇA (resultado incerto): a resposta fica `pending` e
  *     liberada (`delivery_attempted_at`) e nunca é reenviada.
  *
- * Quem chama (processador da E2B-2c): uma mensagem por vez, depois de
+ * Quem chama: o processador de eventos (E2B-2c, `whatsapp/event-processor.ts`),
+ * uma mensagem por vez, sob a trava da conversa, depois de
  * `ingestWebhookMessage` devolver `created` ou `duplicate` (a reentrega também
  * aciona: a execução tem idempotência própria, `already_processed`).
  */
@@ -96,10 +97,10 @@ const isClaimLost = (error: unknown) => error instanceof WorkerAutomationError &
 
 type WorkerPrepared = PreparedStep & { input_provider_message_type: string | null; input_timing: string | null };
 
-function workerPort(context: WorkerAutomationContext): AutomationPort {
+function workerPort(context: WorkerAutomationContext, query: WorkerQuery): AutomationPort {
   const call = async <R extends object>(text: string, values: unknown[]): Promise<R[]> => {
     try {
-      return (await workerQuery<R & Record<string, unknown>>(text, values)).rows;
+      return (await query<R & Record<string, unknown>>(text, values)).rows;
     } catch (error) {
       throw translate(error);
     }
@@ -176,9 +177,17 @@ function workerPort(context: WorkerAutomationContext): AutomationPort {
 export async function runWorkerAutomation(
   context: WorkerAutomationContext,
   messageId: string,
-  options: { providerFor?: (provider: WhatsappProvider) => MessagingProvider; engine?: (prepared: PreparedStep) => Plan } = {},
+  options: {
+    providerFor?: (provider: WhatsappProvider) => MessagingProvider;
+    engine?: (prepared: PreparedStep) => Plan;
+    /**
+     * Conexão para as chamadas (padrão: o pool do worker). O processador (E2B-2c)
+     * passa a da trava da conversa (`withWorkerConversationLock`).
+     */
+    query?: WorkerQuery;
+  } = {},
 ): Promise<WorkerAutomationRunResult> {
-  return runAutomation(workerPort(context), messageId, {
+  return runAutomation(workerPort(context, options.query ?? workerQuery), messageId, {
     providerFor: options.providerFor ?? providerFor,
     engine: options.engine,
     requireProvider: true,

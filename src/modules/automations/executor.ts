@@ -13,7 +13,11 @@ import { advance, isSessionState, startSession, type EngineInput, type EngineRes
 // As duas usam as mesmas funções internas do banco (0010) e o mesmo motor; a
 // diferença é quem chama, como a transação é feita e o que fazer com cada erro.
 
-/** Teto de mensagens pendentes processadas por chamada (rajadas maiores seguem na próxima mensagem). */
+/**
+ * Teto de passos por chamada: mensagens pendentes processadas e lotes de
+ * respostas recuperadas (até 60 por lote). Rajadas maiores seguem na próxima
+ * chamada (`incomplete`).
+ */
 export const MAX_INPUTS_PER_RUN = 20;
 
 /** Linha do prepare (`dev_automation_prepare` ou `worker_automation_prepare`). */
@@ -148,6 +152,26 @@ export type ExecutorRunResult = AutomationRunResult & {
   uncertainDeliveries?: number;
   suppressedReplies?: number;
   recovered?: DeliveryTotals & { attempted: number };
+  /**
+   * A chamada parou no teto de passos (`MAX_INPUTS_PER_RUN`) e ainda pode haver
+   * trabalho na conversa (mensagens pendentes ou respostas a recuperar). Quem
+   * chama repete depois; nada ficou pela metade.
+   */
+  incomplete?: true;
+  /**
+   * A chamada foi cortada no meio por perda de acesso (`endsRun`/`endsDelivery`:
+   * no worker, a reivindicação do evento venceu ou foi tomada). O que já foi
+   * feito vale; o que não saiu continua `pending` e nunca liberado (volta pela
+   * recuperação). Quem chama NÃO deve encerrar o evento com este token.
+   */
+  interrupted?: true;
+  /**
+   * Respostas de uma execução anterior que continuam pendentes porque não havia
+   * provedor para recuperá-las (D5): o maior número que um prepare devolveu. O que
+   * depende delas precisa do provedor; quem chama não deve dar o trabalho como
+   * concluído.
+   */
+  heldReplies?: number;
 };
 
 /** Entrada do motor a partir do prepare: id da opção para lista/botão; mídia nunca é texto. */
@@ -217,16 +241,17 @@ async function step(
   decide: (prepared: PreparedStep) => Plan,
   canSend: boolean,
   log: NonNullable<AutomationRunOptions["log"]>,
+  observed: { heldReplies: number },
 ): Promise<Step> {
   try {
     return await port.step(async ({ prepare, commit }): Promise<Step> => {
       const prepared = await prepare(messageId);
       // Respostas de uma execução anterior que nunca chegaram à trava de envio
       // saem antes de qualquer passo novo (a ordem da conversa se mantém).
-      // Sem provedor, ficam pendentes para depois.
-      if (canSend && prepared.pending_replies && prepared.pending_replies.length > 0) {
-        return { kind: "recover", rows: prepared.pending_replies };
-      }
+      // Sem provedor, ficam pendentes para depois (e quem chama é avisado).
+      const pendingReplies = prepared.pending_replies?.length ?? 0;
+      if (pendingReplies > 0 && canSend) return { kind: "recover", rows: prepared.pending_replies ?? [] };
+      observed.heldReplies = Math.max(observed.heldReplies, pendingReplies);
       if (prepared.action === "none") return { kind: "none", reason: prepared.reason ?? "not_eligible" };
       let result = decide(prepared);
       let suppressed = 0;
@@ -299,13 +324,19 @@ export async function runAutomation(port: AutomationPort, messageId: string, opt
   const recovered = { attempted: 0, sent: 0, failedDeliveries: 0, blockedDeliveries: 0, uncertainDeliveries: 0 };
   let suppressedReplies = 0;
 
-  for (let index = 0; index < MAX_INPUTS_PER_RUN; index += 1) {
+  let interrupted = false;
+  const observed = { heldReplies: 0 };
+  let index = 0;
+  for (; index < MAX_INPUTS_PER_RUN; index += 1) {
     let done: Step;
     try {
-      done = await step(port, messageId, decide, canSend, log);
+      done = await step(port, messageId, decide, canSend, log, observed);
     } catch (error) {
       // Acesso perdido no meio da fila (organização suspensa, reivindicação vencida): para aqui e devolve o que já foi feito.
-      if (first && port.endsRun(error)) break;
+      if (first && port.endsRun(error)) {
+        interrupted = true;
+        break;
+      }
       throw error;
     }
     if (done.kind === "none") {
@@ -321,7 +352,10 @@ export async function runAutomation(port: AutomationPort, messageId: string, opt
       recovered.failedDeliveries += delivery.failedDeliveries;
       recovered.blockedDeliveries += delivery.blockedDeliveries;
       recovered.uncertainDeliveries += delivery.uncertainDeliveries;
-      if (delivery.stopped) break;
+      if (delivery.stopped) {
+        interrupted = true;
+        break;
+      }
       continue;
     }
     first ??= done;
@@ -334,12 +368,19 @@ export async function runAutomation(port: AutomationPort, messageId: string, opt
     totals.blockedDeliveries += delivery.blockedDeliveries;
     totals.uncertainDeliveries += delivery.uncertainDeliveries;
     totals.replies.push(...done.rows.map((row) => row.payload));
+    if (delivery.stopped) interrupted = true;
     if (done.status === "failed" || delivery.stopped) break;
   }
 
+  // Saiu pelo teto, não por um `break`: pode sobrar trabalho (conservador: a
+  // última volta pode ter esvaziado a fila, e a próxima chamada só confirma).
+  const incomplete = index >= MAX_INPUTS_PER_RUN;
   const workerFields = (result: ExecutorRunResult): ExecutorRunResult => {
     if (suppressedReplies > 0) result.suppressedReplies = suppressedReplies;
     if (recovered.attempted > 0) result.recovered = recovered;
+    if (incomplete) result.incomplete = true;
+    if (interrupted) result.interrupted = true;
+    if (observed.heldReplies > 0) result.heldReplies = observed.heldReplies;
     return result;
   };
   if (!first || !last) return workerFields({ action: "none", reason: noneReason });
