@@ -107,6 +107,15 @@ provedor da Cloud API chega na E2C. O webhook real já recebe, autentica e guard
 as notificações da Meta (E2B-1, `docs/WHATSAPP.md`); transformá-las em conversas
 é a E2B-2, sem reescrever as regras de atendimento. Ver `docs/ATENDIMENTO.md`.
 
+O PostgreSQL é a fila (N1: sem fila externa nem serviço separado). O processador
+de eventos (E2B-2c, `modules/whatsapp/process-event.ts`) trata **um evento
+reivindicado** pelo papel `antero_worker`: ingestão por mensagem, automação da
+conversa sob uma trava consultiva de sessão por conversa (entre processos, sem
+trava global, sem transação aberta; exclusão mútua, não FIFO estrito: a ordem é
+a de ingestão e a N8 trata o que chega fora de ordem) e encerramento, espera (`retry`) ou adiamento
+sem tentativa enquanto não há provedor (D5). Quem reivindica e chama o processador
+(gatilho `after()` e varredura) é a E2B-2d.
+
 As automações (E3A) usam o mesmo caminho: o motor (`modules/automations`) é
 TypeScript puro e só devolve ações (`text`, `image`, `list`); o banco decide
 quando ele pode agir e grava o resultado; o provedor envia. Ver

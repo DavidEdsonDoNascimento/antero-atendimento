@@ -4,6 +4,7 @@ import { test } from "node:test";
 import { ProviderUnavailableError, type MessagingProvider } from "../messaging/provider.ts";
 import { DEMO_FLOW_DEFINITION } from "../simulator/demo-flow.ts";
 import {
+  MAX_INPUTS_PER_RUN,
   engineInputOf,
   plan,
   runAutomation,
@@ -225,4 +226,38 @@ test("recuperação sem provedor: as pendentes ficam para depois e não bloqueia
   assert.ok(result.action === "start" && result.status === "handed_off", JSON.stringify(result));
   assert.equal(fake.begun.length, 0);
   assert.equal(result.recovered, undefined);
+  assert.equal(result.heldReplies, 1, "quem chama é avisado de que as antigas continuam pendentes");
+});
+
+test("sem provedor e sem passo novo: as pendentes retidas são informadas; com provedor, nada fica retido", async () => {
+  const pending: CommittedReply[] = [
+    { message_id: "old-1", message_type: "text", payload: { type: "text", text: "x" }, whatsapp_account_id: "c", provider: "cloud_api", external_account_id: "1", recipient_phone_number: "+5511999990000" },
+  ];
+  const stuck = fakePort([prepared({ action: "none", reason: "already_processed", pending_replies: pending })]);
+  const result = await runAutomation(stuck.port, "m", { providerFor: unavailable, requireProvider: true, onProviderThrow: "uncertain" });
+  assert.deepEqual([result.action, result.heldReplies], ["none", 1]);
+  assert.equal(stuck.begun.length, 0);
+
+  const fine = fakePort([prepared(), none]);
+  assert.equal("heldReplies" in (await runAutomation(fine.port, "m", { providerFor: () => accepting, requireProvider: true })), false);
+});
+
+test("teto de passos: a chamada para e avisa que pode sobrar trabalho (incomplete); sem teto, não avisa", async () => {
+  const endless = fakePort([prepared()]);
+  const capped = await runAutomation(endless.port, "m", { providerFor: () => accepting, requireProvider: true, onProviderThrow: "uncertain" });
+  assert.equal(endless.commits.length, MAX_INPUTS_PER_RUN);
+  assert.equal(capped.incomplete, true);
+
+  const finite = fakePort([prepared(), none]);
+  const done = await runAutomation(finite.port, "m", { providerFor: () => accepting, requireProvider: true, onProviderThrow: "uncertain" });
+  assert.equal("incomplete" in done, false);
+});
+
+test("acesso perdido no meio (reivindicação vencida): a chamada avisa que foi interrompida", async () => {
+  const lost = fakePort([prepared(), none], { allow: (id) => (id.endsWith("-1") ? new ClaimLost() : true) });
+  const result = await runAutomation(lost.port, "m", { providerFor: () => accepting, requireProvider: true, onProviderThrow: "uncertain" });
+  assert.equal(result.interrupted, true);
+
+  const fine = fakePort([prepared(), none]);
+  assert.equal("interrupted" in (await runAutomation(fine.port, "m", { providerFor: () => accepting, requireProvider: true })), false);
 });

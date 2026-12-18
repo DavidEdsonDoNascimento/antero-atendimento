@@ -77,11 +77,12 @@
    pela porta de desenvolvimento (`dev_automation_*`) e **nunca roda no build de produção**.
 8. **Existe integração real com WhatsApp?** **Parcial.** Existe o **recebimento**: a rota
    `/api/webhooks/whatsapp` valida a assinatura e grava os eventos em `webhook_events`.
-   **Não existe processamento automático** desses eventos (nenhum consumidor da fila),
+   **Não existe processamento automático** desses eventos (nada reivindica sozinho),
    **nem envio HTTP** para a Cloud API. A 0014 foi **aplicada no banco de desenvolvimento em
-   2026-11-27** (backup, restauração de teste e dados conferidos). A E2B-2a (0015, na `main`)
-   acrescenta a porta segura de ingestão de uma mensagem reivindicada, e a E2B-2b (0016, em
-   revisão) as portas da automação pelo worker; ainda sem consumidor da fila nem provedor.
+   2026-11-27** (backup, restauração de teste e dados conferidos). A E2B-2a (0015) acrescenta a
+   porta segura de ingestão de uma mensagem reivindicada e a E2B-2b (0016) as portas da
+   automação pelo worker, ambas na `main`; a E2B-2c (0017, aplicada no dev em 2026-12-18,
+   homologada manualmente e aprovada em 2026-12-18, em PR) o processador de um evento reivindicado, invocável explicitamente. Ainda sem gatilho/varredura (E2B-2d) nem provedor.
 9. **Existe chatbot funcional?** Sim, **determinístico** (fluxos e regras, sem IA), funcional
    no simulador e na prévia do editor.
 10. **Funciona com mensagens reais?** **Não.** Uma mensagem real é gravada como evento bruto
@@ -91,13 +92,16 @@
 12. **Principais bloqueadores:** processamento dos eventos (E2B-2), provedor Cloud API
     (E2C-1/E2C-2), envio de imagens do painel (E2C-3), ambiente público com HTTPS (7B),
     caminho de produção para o primeiro administrador, verificação e App Review na Meta.
-13. **Onde paramos?** A E2B-1 (PR #17) e a **E2B-2a** (porta de ingestão, 0015, PR #23) estão
-    na `main`, com 0014 e 0015 aplicadas no dev (2026-11-27). A **E2B-2b** (automação pela porta
-    do worker, 0016) foi implementada e revisada na branch `feat/e2b2b-worker-automacoes`, sem
-    commit; a 0016 **foi aplicada no dev em 2026-12-01** (backup e cópia restaurada conferidos).
-    Aguarda homologação manual, commits e PR.
-14. **Próxima entrega recomendada:** revisão e homologação da E2B-2b; depois **E2B-2c**
-    (processador dos eventos). Ver [Roadmap](#19-roadmap).
+13. **Onde paramos?** A E2B-1 (PR #17), a **E2B-2a** (porta de ingestão, 0015, PR #23) e a
+    **E2B-2b** (automação pela porta do worker, 0016, PR #24) estão na `main`, com 0014–0016
+    aplicadas no dev (0016 em 2026-12-01). A **E2B-2c** (processador de eventos, 0017) foi
+    implementada e revisada (revisão direcionada de 2026-12-18) na branch
+    `feat/e2b2c-processador-eventos`; a 0017 foi **aplicada no dev em 2026-12-18**
+    (backup, cópia restaurada e up/down/up validados). **Homologação manual concluída e aprovada
+    pelo responsável em 2026-12-18**, sem regressões; commits e push da branch autorizados; aguarda
+    PR e merge.
+14. **Próxima entrega recomendada:** PR e merge da E2B-2c; depois **E2B-2d**
+    (gatilho, varredura, encerramento e purga) e **E2C-1** (provedor). Ver [Roadmap](#19-roadmap).
 15. **Divisão de trabalho (2026-11-27):** o segundo desenvolvedor (Will) constrói o
     **aplicativo mobile** em repositório separado, com mocks; a frente web/backend cuida de
     WhatsApp, automações, banco e infraestrutura (inclusive a 7B). Ver
@@ -119,8 +123,9 @@ Legenda dos estados na [seção 2](#2-como-ler-este-documento).
 | Editor de fluxos (E3B) | Implementado, com validação anterior | Prévia em memória; sem edição simultânea |
 | Webhook WhatsApp (E2B-1) | Implementado, com validação anterior (testes e homologação com eventos sintéticos); 0014 aplicada no dev (2026-11-27) | Nunca recebeu evento real documentado |
 | Ingestão de mensagem real (E2B-2a) | Implementado (0015, `main`, PR #23); 0015 aplicada no dev (2026-11-27) | Só a porta no banco: sem consumidor da fila; nunca recebeu mensagem real |
-| Automação pelo worker (E2B-2b) | Implementado e revisado na branch `feat/e2b2b-worker-automacoes` (0016), sem commit; 0016 aplicada no dev (2026-12-01) | Portas e executor prontos, sem chamador; sem provedor, nada que dependa de envio é gravado (D5) |
-| Processamento de eventos (E2B-2c/2d) | Não implementado | Fila existe no banco, sem consumidor |
+| Automação pelo worker (E2B-2b) | Implementado (0016, `main`, PR #24); 0016 aplicada no dev (2026-12-01) | Chamada só pelo processador da E2B-2c; sem provedor, nada que dependa de envio é gravado (D5) |
+| Processador de eventos (E2B-2c) | Implementado, revisado e homologado (2026-12-18) na branch `feat/e2b2c-processador-eventos` (0017), aguardando PR/merge; 0017 aplicada no dev (2026-12-18) | `processWebhookEvent`: invocável, sem gatilho; adiamento sem tentativa (D5), serialização por conversa |
+| Consumo automático da fila (E2B-2d) | Não implementado | Ninguém reivindica sozinho; sem varredura nem purga |
 | Envio pela Cloud API (E2C) | Não implementado | Só formatação pura em `cloud-api.ts` |
 | Contatos (módulo comercial) | Não implementado | Página "Em breve"; só a tabela núcleo `contacts` existe |
 | Campanhas | Não implementado | Página "Em breve"; nenhuma tabela |
@@ -831,7 +836,7 @@ produção em três camadas (extensão `dev.tsx`, `isSimulatorEnabled`, `.docker
 
 | Operação | Dev hoje | Depende do provedor simulado | Funcionaria com WhatsApp real hoje | Pendente |
 | --- | --- | --- | --- | --- |
-| Receber mensagem | via simulador | não | **não** (evento gravado; a porta de ingestão existe na E2B-2a, sem consumidor) | E2B-2c/2d |
+| Receber mensagem | via simulador | não | **não** (evento gravado; ingestão e processador existem, mas nada os aciona sozinho) | E2B-2d |
 | Assumir / resolver | sim | não | sim, se a mensagem existisse | — |
 | Responder | sim | **sim** | **não** (`provider_unavailable`) | E2C-2 |
 | Status entregue/lido | não | — | não | E2C-1 |
@@ -861,7 +866,7 @@ põe IA generativa fora do escopo). Componentes:
 | Editor (`editor.ts` + telas `/fluxos`) | formulários, erros e avisos em português | Implementado |
 | Prévia (`preview.ts`) | o mesmo motor em memória do navegador | Implementado |
 | Executor (`executor.ts`) | prepare → motor → commit, trava de envio, provedor; recebe a porta | Implementado; portas `runner.ts` (simulador) e `worker-runner.ts` (worker) |
-| Porta de produção (`worker_automation_*`) | evento reivindicado, só `cloud_api`, N8, D5, envio no máximo uma vez | Implementado na E2B-2b (branch, 0016), sem chamador até a E2B-2c |
+| Porta de produção (`worker_automation_*`) | evento reivindicado, só `cloud_api`, N8, D5, envio no máximo uma vez | Implementado na E2B-2b (0016, `main`); chamada pelo processador da E2B-2c (branch, 0017: trava de envio só libera resposta ainda atual) |
 
 **Planos de IA:** nenhum plano técnico registrado no repositório.
 
@@ -1038,10 +1043,11 @@ Todas as linhas: **branch `main`** (E2B-1 integrada no PR #17), exceto quando in
 | Persistência antes do 200 | Implementado, validação anterior | `webhook_record_delivery` (0014), `sql-commands.ts` | `WORKER_DATABASE_URL`, papel `antero_worker` | — (0014 e papel aplicados no dev em 2026-11-27) |
 | Organização pelo canal | Implementado, validação anterior | 0014, pgTAP 140 | canal cadastrado | — |
 | Deduplicação de evento | Implementado, validação anterior | sha256 canônico + WABA, `UNIQUE (dedupe_key)` | — | — |
-| Fila no PostgreSQL | Implementado no banco, **sem uso** | `webhook_claim_events`, `webhook_finish_event` | — | consumidor (E2B-2) |
-| Worker / processamento assíncrono | Não implementado | nenhum chamador de `webhook_claim_events` em `src` | E2B-2c/2d | tudo |
-| Automação de mensagem real | Implementado (E2B-2b, branch), sem chamador | `worker_automation_*` (0016) + `runWorkerAutomation`; N8 (15 min), D5, `delivery_attempted_at` | E2B-2c, E2C-1 | processador e provedor |
-| Ingestão de mensagem real | Implementado (E2B-2a, branch), sem consumidor | `webhook_ingest_message` (0015): evento reivindicado + token + wamid; organização e canal do evento; dedupe por (canal, wamid); retenções | E2B-2c/2d | chamar pela fila |
+| Fila no PostgreSQL | Implementado no banco; usada pelo processador (E2B-2c, branch) | `webhook_claim_events`, `webhook_finish_event`, `webhook_defer_event` (0017) | — | quem reivindica sozinho (E2B-2d) |
+| Processador de um evento | Implementado (E2B-2c, branch), invocável, sem gatilho | `processWebhookEvent`: payload → ingestão → automação sob trava da conversa → finish/retry/defer | E2B-2d | gatilho `after()`, varredura, encerramento, purga |
+| Worker / processamento assíncrono | Não implementado | `claimWebhookEvents` só é chamado pelos testes | E2B-2d | gatilho e varredura |
+| Automação de mensagem real | Implementado (E2B-2b, `main`), chamada pelo processador | `worker_automation_*` (0016/0017) + `runWorkerAutomation`; N8 (15 min), D5, `delivery_attempted_at` | E2C-1 | provedor |
+| Ingestão de mensagem real | Implementado (E2B-2a, `main`), chamada pelo processador | `webhook_ingest_message` (0015): evento reivindicado + token + wamid; organização e canal do evento; dedupe por (canal, wamid); retenções | E2B-2d | acionamento automático |
 | Tipos recebidos além de texto | Marcador (E2B-2a) | tipo original em `messages.provider_message_type`; lista/botão com `interaction_reply_id`; mídia sem download | E2C/futuro | exibir/baixar mídia |
 | Contato sem telefone (BSUID) | Retido (E2B-2a) | `webhook_message_holds` (`missing_phone`), 90 dias; BSUID opcional em `contacts.whatsapp_user_id` sem unicidade | antes do piloto | contato só por BSUID, recuperação das retenções |
 | Envio de texto | Não implementado (formato pronto) | `toCloudApiMessage`; `providerFor` lança erro | E2C-1, token | HTTP, erros, retentativas |
@@ -1138,7 +1144,7 @@ histórico privado das sessões; aqui está o que foi efetivamente aprovado. Det
 | D5 | Automação antes da E2C-1 | Aprovada com ressalvas; **política definitiva aprovada em 2026-12-01** | ver "D5" abaixo. A recomendação original ("respostas viram `failed`") foi substituída |
 | D6 | Worker e gatilhos | **Aprovada** | `after()` só como gatilho complementar; varredura periódica recupera falhas; no dev, só com habilitação explícita. Implementação: E2B-2d |
 | D7 | `statuses[]` | **Aprovado o adiamento** | ficam no evento bruto até a E2C-1, sem descarte silencioso |
-| D8 | Migrations | **Reserva** | 0015 E2B-2a, 0016 E2B-2b, 0017 prevista para a E2C-1 (a confirmar) |
+| D8 | Migrations | **Reserva** | 0015 E2B-2a, 0016 E2B-2b; **0017 usada pela E2B-2c** (aprovado em 2026-12-03); a E2C-1 passa a ser 0018 (a confirmar) |
 | D9 | Ordenação | **Aprovada** | Inbox e fila por ordem de chegada; horário da Meta só nas regras de tempo (janela de 24 h, N8) |
 | D10 | Retenção | Preliminar | 30 dias; a purga não remove eventos pendentes, reivindicados ou recuperáveis. Estados terminais e o que preservar: a definir na E2B-2d |
 
@@ -1167,10 +1173,77 @@ a equipe não depende do aviso ao cliente: é gravado sem a mensagem de aviso.
 revalidar a janela de 24 h imediatamente antes de liberar ou enviar, considerando indisponibilidade
 prolongada e atraso interno da fila; não enviar mensagem livre fora da janela; não usar horário
 inválido para autorizar envio; tratar respostas que ficaram pendentes além da janela; não
-registrar sucesso de envio barrado.
+registrar sucesso de envio barrado. Com a E2B-2c, o adiamento por provedor indisponível pode levar uma
+resposta até o limite da janela (24 h desde a chegada), e o atraso interno da fila conta: a
+revalidação no envio é o que impede a mensagem fora da janela.
 
-**Lacunas do registro.** N1–N14 estão no relatório de investigação de 2026-11-18 (local, fora do
-Git); as aprovações delas foram dadas em sessões anteriores e não estão transcritas aqui.
+**Decisões da E2B-2c aprovadas em 2026-12-03.**
+
+- **Provedor indisponível × fila:** o evento cuja automação espera o provedor volta à fila
+  **sem gastar tentativa** (`webhook_defer_event`, 0017), a cada 15 min, até 24 h desde a chegada
+  do webhook; depois `failed`/`provider_unavailable`. A D8 passa a reservar a 0018 para a E2C-1.
+- **Respostas antigas:** a trava de envio do worker só libera uma resposta se a execução que a
+  gerou ainda for a última da conversa, a sessão estiver como ela a deixou e o fluxo estiver
+  ativo; senão `failed`, sem ir ao provedor (0017; simulador e funções internas inalterados).
+- **Serialização por conversa:** trava consultiva de sessão do PostgreSQL por conversa, na
+  aplicação (sem migration, sem trava global, sem transação aberta); quem não obtém a trava
+  devolve o evento à fila.
+
+**Revisão direcionada da E2B-2c (2026-12-18).** As três decisões acima foram confirmadas pelo
+responsável. Garantias e limites registrados em `WHATSAPP.md` (processador):
+
+- **Reivindicação:** vencida × substituída. Ingestão e automação recusam a vencida; encerrar e
+  adiar aceitam a vencida ainda não substituída (contrato da 0014), o que é seguro porque o
+  processador só encerra depois de todo o trabalho feito com a reivindicação válida
+  (`interrupted`/`WH001` → `claim_lost`, sem encerrar).
+- **Serialização:** exclusão mútua, **não FIFO estrito**. A ordem da conversa é a de ingestão;
+  mensagem anterior processada depois de uma posterior (horário da Meta) é N8 `out_of_order`.
+- **Retry/defer definitivos:** transitório só infraestrutura, `unexpected_error` (erro do
+  código/configuração, repetido no máximo 10 vezes), `WH005`, `execution_error`,
+  `conversation_busy`, `automation_backlog`; adiamento também quando há respostas anteriores
+  retidas por falta de provedor (`heldReplies`).
+- Correções da revisão: queda da conexão da trava derrubava o processo (ouvinte de erro);
+  evento com respostas retidas e sem passo novo terminava `processed`; encerramento não aplicado
+  pelo banco era relatado como aplicado; erros de programação eram rotulados como infraestrutura.
+- **Requisitos obrigatórios da E2B-2d e da E2C-1** listados em `WHATSAPP.md`; nenhum consumo
+  comercial automático antes deles.
+- **Homologação manual aprovada** pelo responsável em 2026-12-18, sem regressões identificadas;
+  encerramento da entrega, commits e push autorizados (merge pelo responsável).
+
+**Pendências que a E2C-1 e a E2B-2d herdam da E2B-2c** (detalhe em `WHATSAPP.md`):
+
+| Entrega | Pendência |
+| --- | --- |
+| E2B-2d | gatilho `after()`, varredura periódica (habilitação explícita no dev, D6), encerramento controlado |
+| E2B-2d | prazo da reivindicação, concorrência e `WORKER_DATABASE_POOL_MAX` (≥ concorrência + 1) |
+| E2B-2d | porta nova e destino das conversas pendentes depois das 24 h de adiamento ou de `max_attempts` |
+| E2B-2d | estados terminais da purga (D10) e proteção contra purgar dados ainda necessários |
+| E2C-1 | provedor da Cloud API; `statuses[]`, inclusive em eventos mistos |
+| E2C-1 | conciliação dos resultados incertos (nunca reenviar) |
+| E2C-1 | revalidar a janela de 24 h imediatamente antes do envio; pendentes fora da janela |
+| E2C-1 | tempo limite do envio (a trava da conversa fica presa enquanto o provedor não responde); confirmar a 0018 (D8) |
+
+**N1–N14 (consolidação do que pode ser confirmado).** As recomendações estão no relatório de
+investigação de 2026-11-18 (seção N, local, fora do Git). Aprovação **explícita** registrada só
+existe para as abaixo marcadas; para as demais, o que se pode confirmar é a implementação
+integrada à `main` (merge pelo responsável), não o registro da aprovação.
+
+| # | Recomendação | O que se confirma |
+| --- | --- | --- |
+| N1 | webhook grava e responde 200; `after()` + varredura; sem fila externa | Aprovada como D6 (gatilho complementar + varredura); a parte "sem fila externa" está implementada (PostgreSQL como fila, 0014, processador da E2B-2c). Gatilho e varredura: E2B-2d |
+| N2 | um papel `antero_worker`, só EXECUTE | Implementado e integrado (0014–0016); aprovação explícita não transcrita |
+| N3 | segredos da Meta em variáveis de runtime | Parcial: `WHATSAPP_APP_SECRET`/`WHATSAPP_VERIFY_TOKEN` em variáveis; token de envio é da E2C-1. Aprovação não transcrita |
+| N4 | 1º cliente: Verificação + App Review da Antero | Sem evidência no repositório |
+| N5 | HTTPS do teste por túnel | Sem evidência de aprovação; registrado como caminho em `WHATSAPP.md` |
+| N6 | canal `cloud_api` por script de manutenção | Implementado e integrado (`scripts/whatsapp-channel.mjs`); aprovação não transcrita |
+| N7 | marcador para não suportados | Aprovada como D2 (com encaminhamento à equipe) |
+| N8 | mensagem atrasada > 15 min vai para a equipe | **Aprovada em 2026-12-01** (D3) |
+| N9 | envio no máximo uma vez | **Aprovado em 2026-12-01** (decisões da E2B-2b); "até 3 tentativas em erro explícito" fica para a E2C-1 |
+| N10 | BSUID: exige telefone; sem telefone, `rejected` | **Revisada** pela D4 (retenção, sem descarte) |
+| N11 | só texto e lista no 1º teste | Sem evidência de aprovação; imagens recusadas por `toCloudApiMessage` (E2C-3) |
+| N12 | janela de 24 h pelo horário da Meta | Implementado e integrado (0015); aprovação não transcrita |
+| N13 | purga dos eventos em 30 dias | Preliminar como D10; sem rotina |
+| N14 | marcar como lida | Fora do mínimo; sem implementação |
 
 ---
 
@@ -1220,8 +1293,9 @@ de 2026-11-18.
 | E2A | Inbox funcional e simulador | assumir, responder, resolver | 0008, telas, simulador | Concluído | `feat/inbox-funcional-simulador`, PR #9 | sim | pgTAP 090, integração, E2E | transferência, `pending` presas |
 | E2B-1 | Webhook e eventos brutos | receber e guardar | 0014, rota, `antero_worker`, script de canal | Concluído; **0014 aplicada no dev em 2026-11-27** (backup e restauração conferidos) | `feat/e2b1-whatsapp-webhook`, PR #17 | sim | unit 250, pgTAP 1031, integração 255, E2E 44 (2026-11-19), homologação 35/35 | — |
 | E2B-2a | Porta segura de ingestão | evento reivindicado → contato, conversa, mensagem; retenções; janela pela Meta | 0015, `webhook_ingest_message`, `ingestWebhookMessage` | Concluído; **0015 aplicada no dev em 2026-11-27** (backup e restauração conferidos) | `feat/e2b2a-whatsapp-ingestao`, PR #23 | sim | unit 251, pgTAP 1227, integração 271, E2E 44, build (2026-11-27) | — |
-| E2B-2b | Automação pela porta do worker | `worker_automation_*`, entrada por tipo (texto, id da lista, não suportado), N8, D5 | 0016, `executor.ts`, `worker-runner.ts` | **Implementado e revisado, sem commit**; **0016 aplicada no dev em 2026-12-01** (backup e cópia restaurada conferidos) | `feat/e2b2b-worker-automacoes` | não | unit 267, pgTAP 1379, integração 288, E2E 44, build (2026-12-01) | homologação manual, commits, PR |
-| E2B-2c/2d | Consumidor da fila | claim → ingestão → finish; `after()` + varredura; shutdown; purga | — | Planejado | — | — | — | depende de E2B-2b |
+| E2B-2b | Automação pela porta do worker | `worker_automation_*`, entrada por tipo (texto, id da lista, não suportado), N8, D5 | 0016, `executor.ts`, `worker-runner.ts` | Concluído; **0016 aplicada no dev em 2026-12-01** (backup e cópia restaurada conferidos) | `feat/e2b2b-worker-automacoes`, PR #24 | sim | unit 267, pgTAP 1379, integração 288, E2E 44, build (2026-12-01), homologação manual | — |
+| E2B-2c | Processador de eventos | payload → ingestão → automação → finish/retry/defer; serialização por conversa; recuperação do backlog | 0017, `process-event.ts`, `event-processor.ts`, `inbound-payload.ts`, `withWorkerConversationLock` | **Implementado, revisado e homologado** (2026-12-18); 0017 aplicada no dev (2026-12-18) | `feat/e2b2c-processador-eventos` | não | unit 305, pgTAP 1469, integração 310, E2E 44, build (2026-12-18) | PR e merge |
+| E2B-2d | Consumo automático | `after()` + varredura; shutdown; purga | — | Planejado | — | — | — | depende de E2B-2c |
 | E2C-1 | Provedor Cloud API e status | enviar respostas automáticas | — | Planejado | — | — | — | depende de E2B-2 |
 | E2C-2 | Resposta humana real | Inbox pela Cloud API | — | Planejado | — | — | — | depende de E2C-1 |
 | E2C-3 | Imagens do painel e posse da mídia | upload na Meta, regra no banco | — | Planejado | — | — | — | antes do piloto se houver imagem |
@@ -1309,11 +1383,14 @@ Referência completa: [`DATABASE.md`](DATABASE.md). Migrations em [`db/migration
 | `0013_audit_events` | `audit_events` imutável e gatilhos |
 | `0014_whatsapp_webhook_events` | WABA no canal, unicidade do Phone Number ID, `webhook_events`, funções `webhook_*` |
 | `0015_whatsapp_inbound_ingest` | `webhook_ingest_message`, `ingest_inbound_internal`, `webhook_message_holds`, origem da Meta em `messages`, BSUID em `contacts`, janela de `cloud_api` |
-| `0016_worker_automation` (branch E2B-2b, aplicada no dev) | portas `worker_automation_*`, `messages.delivery_attempted_at`, N8 |
+| `0016_worker_automation` (aplicada no dev) | portas `worker_automation_*`, `messages.delivery_attempted_at`, N8 |
+| `0017_worker_event_processor` (branch E2B-2c, aplicada no dev em 2026-12-18) | `webhook_defer_event` (D5 sem gastar tentativa); trava de envio do worker só libera resposta ainda atual |
 
-**Schema definido × aplicado:** na `main`, as migrations definem 0000–0015; a branch da
-E2B-2b acrescenta a 0016. No **banco de desenvolvimento local**, 0000–0016 estão aplicadas
-(0014 e 0015 em 2026-11-27, 0016 em 2026-12-01; 17 aplicadas, nenhuma pendente) e
+**Schema definido × aplicado:** na `main`, as migrations definem 0000–0016; a branch da
+E2B-2c acrescenta a 0017. No **banco de desenvolvimento local**, 0000–0017 estão aplicadas
+(0014 e 0015 em 2026-11-27, 0016 em 2026-12-01, 0017 em 2026-12-18; 18 aplicadas, nenhuma
+pendente; o worker executa 9 funções; numa checkout da `main` sem a 0017, o dbmate a verá como
+aplicada e sem arquivo até o merge) e
 `webhook_message_holds` está vazia. Depois da primeira mensagem retida ou ingerida pela Cloud
 API, o rollback da 0015 no dev passa a ser recusado, por desenho; o da 0016, depois da primeira
 resposta da automação liberada para envio. O banco de testes é recriado do zero pelas suítes.
@@ -1658,7 +1735,7 @@ Para o desenvolvedor e para o agente dele:
 
 | Área | Regra proposta |
 | --- | --- |
-| **Migrations** | uma por vez em andamento por pessoa; **reservar o número** combinando antes de criar (reservados em 2026-11-27: 0015 E2B-2a, 0016 E2B-2b, 0017 E2C-1 a confirmar); quem integra depois renumera e reexecuta as suítes; nunca duas branches com o mesmo número |
+| **Migrations** | uma por vez em andamento por pessoa; **reservar o número** combinando antes de criar (reservados em 2026-11-27: 0015 E2B-2a, 0016 E2B-2b; em 2026-12-03: 0017 E2B-2c, 0018 E2C-1 a confirmar); quem integra depois renumera e reexecuta as suítes; nunca duas branches com o mesmo número |
 | Tipos compartilhados (`lib/types/database.ts`) | alterar junto da migration; conflito resolvido por quem integra depois |
 | Autenticação, `dal.ts`, `lib/db/organization.ts`, `is_org_member`/`has_module` | uma pessoa por vez, com aviso prévio |
 | Contrato `MessagingProvider` (`messaging/provider.ts`) | mudança combinada (usado por Inbox e automações) |
@@ -1701,9 +1778,10 @@ não gera tabela, tela nem regra de Billing até decisão explícita.
 
 **Sequência da frente web/backend:**
 
-1. **WhatsApp real:** E2B-2a (porta de ingestão, 0015, na `main`) → E2B-2b (automação pelo
-   worker, 0016, em revisão) → E2B-2c/2d (consumidor da fila, gatilhos, encerramento, purga) → E2C-1
-   (provedor Cloud API e status, 0017 a confirmar) → E2C-2 → E2C-3 (→ E3C). Arquivos:
+1. **WhatsApp real:** E2B-2a (porta de ingestão, 0015) → E2B-2b (automação pelo worker, 0016),
+   ambas na `main` → E2B-2c (processador de eventos, 0017, em revisão) → E2B-2d (gatilhos,
+   varredura, encerramento, purga) → E2C-1 (provedor Cloud API e status, 0018 a confirmar) →
+   E2C-2 → E2C-3 (→ E3C). Arquivos:
    `db/migrations/0015+`, `src/modules/whatsapp/*`, `src/modules/automations/runner.ts`,
    `src/modules/messaging/*`, `src/modules/conversations/*`, `src/instrumentation.ts`,
    `src/lib/db/worker-pool.ts`, `lib/types/database.ts`, pgTAP 050/090/100/110/140/150,
@@ -1797,13 +1875,13 @@ verificação/App Review conforme o modo de conexão escolhido.
 
 | # | Item | Categoria | Criticidade | Evidência |
 | --- | --- | --- | --- | --- |
-| 1 | Eventos do webhook sem consumidor | Bloqueador WhatsApp/chatbot real | **Crítico** | nenhum chamador de `webhook_claim_events` em `src` |
+| 1 | Eventos do webhook sem consumo automático | Bloqueador WhatsApp/chatbot real | **Crítico** (processador na E2B-2c; falta o gatilho/varredura da E2B-2d) | `claimWebhookEvents` só chamado pelos testes |
 | 2 | Sem provedor Cloud API (envio) | Bloqueador WhatsApp/chatbot real | **Crítico** | `providerFor` lança `ProviderUnavailableError` |
 | 3 | Sem ambiente público com HTTPS | Bloqueador produção e teste com a Meta | **Crítico** | 7B pausada |
 | 4 | Sem caminho de produção para o primeiro administrador e para criar organização | Bloqueador primeiro cliente | **Alto** | `auth:provision` recusa produção; registro da 7B |
 | 5 | Backup e restauração não testados | Bloqueador produção | **Alto** | testes da 7B inválidos |
 | 6 | Verificação, App Review e número na Meta | Dependência externa | **Alto** | plano local; prazo fora do controle |
-| 7 | Automação não roda no build de produção | Bloqueador chatbot real | **Crítico** (portas e executor na E2B-2b; falta o processador da E2B-2c e o provedor da E2C-1) | `runWorkerAutomation`, `worker_automation_*` |
+| 7 | Automação não roda no build de produção | Bloqueador chatbot real | **Crítico** (portas, executor e processador prontos; falta o acionamento da E2B-2d e o provedor da E2C-1) | `processWebhookEvent`, `runWorkerAutomation` |
 | 8 | Imagens do painel não enviáveis; posse do `mediaId` só na aplicação | Bloqueador chatbot com imagens; segurança | **Alto** | `cloud-api.ts`, `publish_automation_flow` |
 | 9 | 0014 não aplicada no dev | Migration pendente | **Médio** | `db:migrate:status` |
 | 10 | Rate limit de login por IP, em memória | Segurança | **Alto** antes de usuários reais | `AUTH.md`, `DEPLOY.md` |

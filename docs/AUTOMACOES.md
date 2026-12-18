@@ -2,7 +2,8 @@
 
 Motor genérico de fluxos de atendimento automatizado, executado pelo simulador
 (canal `development`) e, para canais `cloud_api`, pela porta do worker (E2B-2b,
-0016; ainda sem consumidor da fila nem provedor real), e editor self-service em
+0016), chamada pelo processador de eventos (E2B-2c, 0017; ainda sem acionamento
+automático nem provedor real), e editor self-service em
 `/fluxos` (E3B). Vale para qualquer
 organização com o módulo Automações: um fluxo é dado (JSON versionado), não
 código. Nenhuma regra, id ou texto de cliente está no motor nem no editor.
@@ -314,7 +315,7 @@ Um fluxo de FAQ que termina em `end` não depende de humano.
 
 Mesmas funções internas, mesmo motor e mesmo executor do simulador; a porta de
 desenvolvimento não foi afrouxada. Contratos, mensagens atrasadas (N8), provedor
-indisponível (D5) e o que o processador da E2B-2c deve tratar:
+indisponível (D5) e o processador de eventos (E2B-2c):
 `docs/WHATSAPP.md`, "Automação pelo worker". Em resumo:
 
 - cada chamada é uma função (autocommit do pool do worker): o prepare trava a
@@ -331,6 +332,17 @@ indisponível (D5) e o que o processador da E2B-2c deve tratar:
   novo;
 - a resposta liberada para o provedor ganha `delivery_attempted_at` e nunca é
   liberada de novo; se o provedor lança (resultado incerto) ela fica `pending`;
+- (0017) a trava de envio do worker só libera uma resposta ainda atual: a
+  execução que a gerou é a última da conversa, a sessão e a conversa estão como
+  ela as deixou e o fluxo está ativo. Resposta antiga (passo posterior,
+  interrupção N8, fluxo pausado, conversa resolvida pela equipe ou reaberta)
+  vira `failed` sem ir ao provedor. O simulador não muda;
+- o executor avisa quando parou no teto de passos (`incomplete`) e quando foi
+  cortado pela perda da reivindicação (`interrupted`); o processador usa os dois
+  para não encerrar o evento com trabalho pendente;
+- a automação de uma conversa roda sob a trava consultiva da conversa
+  (`withWorkerConversationLock`): duas execuções nunca processam nem entregam a
+  mesma conversa ao mesmo tempo;
 - novos motivos de fim de sessão: `unsupported_content` (handed_off),
   `late_message`, `unverified_time`, `out_of_order` (interrupted).
 
@@ -395,8 +407,9 @@ Do motor (E3A):
   encaminhar uma conversa que o robô conseguiria seguir (escolha conservadora).
 - Sem fila: a fila de uma conversa só anda quando chega uma mensagem ou uma
   reentrega dela. Uma mensagem cujo executor caiu antes de processar espera a
-  próxima ou a reentrega (a porta do worker aceita a reentrega `duplicate`). A
-  varredura de pendências é da E2B-2c/2d.
+  próxima ou a reentrega (a porta do worker aceita a reentrega `duplicate`); o
+  processador da E2B-2c repete o evento (`retry`/`defer`) enquanto a automação
+  depender dele. A varredura de conversas pendentes sem evento é da E2B-2d.
 - Resposta `pending` depois de queda entre a trava de envio e o resultado: no
   worker, `delivery_attempted_at` separa "nunca saiu" (nulo, pode ser enviada)
   de "talvez tenha saído" (preenchido, nunca reenviar); a retomada e a

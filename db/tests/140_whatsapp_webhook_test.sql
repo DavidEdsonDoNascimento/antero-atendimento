@@ -138,8 +138,9 @@ SELECT set_eq(
         'public.worker_automation_prepare(bigint,uuid,uuid)',
         'public.worker_automation_commit(bigint,uuid,uuid,uuid,integer,uuid,automation_session_status,text,jsonb,text,jsonb)',
         'public.worker_automation_begin_delivery(bigint,uuid,uuid)',
-        'public.worker_automation_record_delivery(uuid,message_delivery_status,text)'],
-  'antero_worker executa SÓ as funções do webhook (E2B-1), a ingestão (E2B-2a) e as quatro portas da automação (E2B-2b)'
+        'public.worker_automation_record_delivery(uuid,message_delivery_status,text)',
+        'public.webhook_defer_event(bigint,uuid,text)'],
+  'antero_worker executa SÓ as funções do webhook (E2B-1), a ingestão (E2B-2a), as quatro portas da automação (E2B-2b) e o adiamento por provedor indisponível (E2B-2c)'
 );
 SELECT is(
   (SELECT count(*)::int FROM our_functions

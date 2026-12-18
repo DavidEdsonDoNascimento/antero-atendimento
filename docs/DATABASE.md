@@ -381,6 +381,7 @@ com o mesmo propósito do lado do webhook real da Meta.
 | `0014_whatsapp_webhook_events` | canal `cloud_api` (Phone Number ID único, WABA, identidade imutável), `webhook_events`, `webhook_record_delivery`/`webhook_claim_events`/`webhook_finish_event` | 0013, papel `antero_worker` |
 | `0015_whatsapp_inbound_ingest` | `ingest_inbound_internal` (corpo da 0005), `webhook_ingest_message`, `webhook_message_content`, `webhook_hold_copy`, `webhook_message_holds`, colunas de origem em `messages`, `contacts.whatsapp_user_id`, janela de 24 h de `cloud_api` pelo horário da Meta | 0014 |
 | `0016_worker_automation` | portas `worker_automation_prepare/commit/begin_delivery/record_delivery` (só `antero_worker`) sobre as internas da 0010; auxiliares `automation_worker_input_internal` e `worker_automation_scope_internal` (sem EXECUTE); `messages.delivery_attempted_at`; política de mensagem atrasada (N8) | 0015 |
+| `0017_worker_event_processor` | `webhook_defer_event` (só `antero_worker`: adia sem gastar tentativa enquanto não há provedor, até 24 h desde a chegada); `worker_automation_begin_delivery` substituída (mesma assinatura): só libera resposta ainda atual (última execução da conversa, sessão e conversa como ela deixou, fluxo ativo) | 0016 |
 
 O banco é construído integralmente do zero por `pnpm db:test:migrate`.
 
@@ -477,7 +478,9 @@ alcançadas por duas portas: a de desenvolvimento `dev_automation_*` (canal
 (canal `cloud_api`, `antero_worker`, evento reivindicado). Gatilho em `conversations` interrompe a sessão ativa
 quando a conversa sai de `bot` por outro caminho; `automation_begin_delivery_internal`
 barra respostas pendentes se o módulo, a organização, o canal ou um atendente
-mudou. Regras e SQLSTATEs:
+mudou; na porta do worker (0017), também a resposta que deixou de ser atual
+(passo posterior, interrupção, fluxo pausado, conversa resolvida ou reaberta).
+Regras e SQLSTATEs:
 `docs/AUTOMACOES.md`.
 
 ### Imagens dos fluxos (0011, E3B)
@@ -604,8 +607,30 @@ resultado final nem trocar o id externo. O prepare devolve as respostas da
 conversa `pending` e nunca liberadas (`pending_replies`) para a recuperação
 depois de uma queda. Nenhum privilégio de tabela novo. Aplicada no dev em
 2026-12-01. Mensagens atrasadas (N8),
-respostas interativas e o contrato com o processador: `docs/WHATSAPP.md`. O
-consumidor da fila é a E2B-2c/2d.
+respostas interativas e o contrato com o processador: `docs/WHATSAPP.md`.
+
+**E2B-2c (0017, na branch; aplicada no dev em 2026-12-18):** o processador de
+eventos (`processWebhookEvent`) usa a fila, a ingestão e a automação acima. A
+0017 só acrescenta o adiamento sem tentativa (`webhook_defer_event`, D5) e a
+trava de envio que barra respostas antigas; o worker passa a executar 9
+funções, ainda sem privilégio de tabela. A serialização por conversa é uma
+trava consultiva de sessão na aplicação (`withWorkerConversationLock`), sem
+objeto no banco: exclusão mútua, não FIFO estrito (a ordem é a de ingestão e
+a N8 trata o que chega fora de ordem).
+
+Reivindicação: `webhook_finish_event` (0014) e `webhook_defer_event` exigem só
+o token vigente (aceitam a reivindicação vencida enquanto ninguém a
+substituiu); ingestão e portas da automação exigem token **e** prazo. O
+processador só encerra ou adia depois de todo o trabalho ter sido feito com a
+reivindicação válida. O adiamento devolve a tentativa uma vez por
+reivindicação (o segundo recebe `WH001`) e nunca reabre um evento encerrado.
+
+Rollback da 0017 (validado no banco de testes com eventos adiados, um
+`failed`/`provider_unavailable` e respostas barradas, e numa cópia restaurada
+do dev): aceito sem recusa; eventos adiados voltam a ser `received` comuns,
+reivindicáveis pela 0016; respostas barradas continuam `failed` sem
+`delivery_attempted_at`; `worker_automation_begin_delivery` volta com o corpo,
+o dono e a ACL exatos da 0016. Quem reivindica e processa sozinho é a E2B-2d.
 
 Desenho original (mantido como referência; o papel ficou `antero_worker`):
 
