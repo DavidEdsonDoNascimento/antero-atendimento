@@ -32,7 +32,9 @@ interrompida, se nada tinha começado) com o motivo (`late_message`,
 fica em `waiting` para a equipe. Sem o módulo Atendimento, a conversa é resolvida
 sem resposta e a próxima mensagem do cliente reabre o ciclo. Sem provedor de
 envio, o encaminhamento para a equipe acontece mesmo assim, sem o aviso ao
-cliente. Ver `docs/WHATSAPP.md`.
+cliente. Uma resposta automática que ainda não saiu não sai mais depois que a
+equipe assume ou resolve a conversa, que ela é reaberta ou que o fluxo é pausado
+(0017). Ver `docs/WHATSAPP.md`.
 
 Recusas, com SQLSTATE próprio (mapeados em `modules/conversations/attendance.ts`):
 
